@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>ورود به داشبورد</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f1f6f3;color:#17251e;font:16px/1.8 Vazirmatn,Tahoma,sans-serif}
+form{background:#fff;border:1px solid #d5e3db;border-radius:16px;padding:28px;width:min(360px,calc(100vw - 32px));box-sizing:border-box}
+h1{font-size:1.25rem;margin:0 0 4px} p{margin:0 0 16px;color:#52635a;font-size:.92rem}
+label{display:block;font-weight:700;margin-bottom:6px}
+input[type=password],input[type=text]{width:100%;box-sizing:border-box;font:inherit;padding:10px 12px;border:1px solid #9db3a7;border-radius:10px}
+button{width:100%;font:inherit;font-weight:700;padding:10px;border:0;border-radius:10px;background:#1f7a4a;color:#fff;cursor:pointer;margin-top:14px} button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #7cc39d;outline-offset:2px}
+.show{display:flex;gap:8px;align-items:baseline;font-weight:400;font-size:.9rem;margin-top:8px}
+#msg{min-height:1.8em;margin:10px 0 0} .err{color:#a8321f}
+</style>
+</head>
+<body>
+<form id="f">
+  <h1>ورود به داشبورد</h1>
+  <p>برای باز کردن، رمزی را که گرفته‌اید وارد کنید.</p>
+  <label for="pw">رمز</label>
+  <input id="pw" type="password" autocomplete="current-password" required autofocus>
+  <label class="show"><input id="sh" type="checkbox"> نمایش رمز</label>
+  <label class="show"><input id="keep" type="checkbox"> <span>روی این کامپیوتر دیگر رمز نپرس (فقط کامپیوتر شخصی)</span></label>
+  <button id="go">باز کردن</button>
+  <p id="msg" role="status"></p>
+</form>
+<script>
+(() => {
+  const C = {"v":"77b54b17","iter":1000000,"salt":"lPhY3TcF9Lg6Ee6rDLclew==","check":"14+5RHurRATaYI1mQPBrIMui40qd1eKvK169as/Q"}, el = (i) => document.getElementById(i), sub = window.crypto && crypto.subtle;
+  const norm = (s) => s.normalize('NFKC').replace(/[\u064a\u0649]/g, '\u06cc').replace(/\u0643/g, '\u06a9').replace(/[\u200b-\u200f]/g, '').replace(/[\u06f0-\u06f9]/g, (c) => c.charCodeAt(0) - 0x6f0).replace(/[\u0660-\u0669]/g, (c) => c.charCodeAt(0) - 0x660).replace(/\s+/g, ' ').trim();
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), enc = new TextEncoder();
+  const say = (t, bad) => { el('msg').textContent = t; el('msg').className = bad ? 'err' : ''; };
+  const open = (key, buf, name) => sub.decrypt({ name: 'AES-GCM', iv: buf.subarray(0, 12), additionalData: enc.encode(name) }, key, buf.subarray(12));
+  const gunzip = (b) => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const net = window.fetch.bind(window);
+  async function load(key, name) {
+    const r = await net('d/' + name + '.bin?v=' + C.v); if (!r.ok) throw new Error('net');
+    const b = new Uint8Array(await r.arrayBuffer());
+    let d; try { d = await open(key, b, name); } catch (e) { throw new Error('stale'); }
+    return gunzip(d);
+  }
+  // کلید (نه رمز) فقط در همین مرورگر و غیرقابل خروج نگه داشته می‌شود و با عوض شدن رمز بی‌اثر است. پاک کردن: نشانی با #forget
+  const store = (mode, fn) => new Promise((res, rej) => {
+    const q = indexedDB.open('dash-login', 1);
+    q.onupgradeneeded = () => q.result.createObjectStore('k'); q.onerror = () => rej(q.error);
+    q.onsuccess = () => { const t = q.result.transaction('k', mode), r = fn(t.objectStore('k')); t.oncomplete = () => { q.result.close(); res(r.result); }; t.onabort = () => rej(t.error); };
+  });
+  async function enter(key) {
+    say('در حال باز کردن…');
+    const [page, mgr, ds] = await Promise.all(['page', 'mgr', 'ds'].map((n) => load(key, n)));
+    const docs = [['managers', JSON.parse(mgr)], ['dataset', JSON.parse(ds)]].map(([id, d]) => ({ exists: true, id, data: () => d }));
+    window.claude = { use: async (n) => (n === 'db' ? { collection: () => ({ onSnapshot: (f) => f({ docs }) }) } : null) };
+    window.fetch = async (u, o) => (typeof u === 'string' && u.startsWith('/_blob/') ? new Response(await load(key, u.slice(7))) : net(u, o));
+    document.open(); document.write(page); document.close();
+  }
+  const fail = (x) => {
+    el('go').disabled = false;
+    say({ pw: 'رمز درست نیست.', stale: 'داشبورد تازه به‌روز شده است؛ چند دقیقه‌ی دیگر صفحه را تازه کنید.' }[x.message] || 'داده دریافت نشد؛ اینترنت را بررسی و دوباره امتحان کنید.', true);
+  };
+  el('sh').onchange = () => { el('pw').type = el('sh').checked ? 'text' : 'password'; };
+  el('f').onsubmit = async (e) => {
+    e.preventDefault(); el('go').disabled = true; say('در حال بررسی رمز…');
+    try {
+      const base = await sub.importKey('raw', enc.encode(norm(el('pw').value)), 'PBKDF2', false, ['deriveKey']);
+      const key = await sub.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(C.salt), iterations: C.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+      try { await open(key, bytes(C.check), 'check'); } catch (x) { throw new Error('pw'); }
+      if (el('keep').checked) try { await store('readwrite', (s) => s.put({ salt: C.salt, key }, 'key')); } catch (x) { /* مرورگر اجازه نداد؛ دفعه‌ی بعد رمز پرسیده می‌شود */ }
+      await enter(key);
+    } catch (x) { fail(x); }
+  };
+  if (!sub || !window.DecompressionStream) { el('go').disabled = true; say('این مرورگر قدیمی است؛ با نسخه‌ی تازه‌ی Chrome یا Edge باز کنید.', true); return; }
+  (async () => {
+    if (location.hash === '#forget') { await store('readwrite', (s) => s.clear()); history.replaceState(null, '', location.pathname); say('این مرورگر دوباره رمز می‌پرسد.'); return; }
+    const k = await store('readonly', (s) => s.get('key')); if (!k || k.salt !== C.salt) return;
+    try { await open(k.key, bytes(C.check), 'check'); } catch (x) { return; }
+    el('go').disabled = true; try { await enter(k.key); } catch (x) { fail(x); }
+  })().catch(() => {});
+})();
+</script>
+</body>
+</html>
